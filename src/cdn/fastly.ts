@@ -87,7 +87,10 @@ export class FastlyCdnPurger implements CdnPurger {
       if (response.ok) return;
       const retryable = response.status === 429 || response.status >= 500;
       if (!retryable || attempt >= this.maxRetries) {
-        throw new CdnPurgeError(`Fastly purge failed with HTTP ${response.status}`, response.status);
+        throw new CdnPurgeError(
+          `Fastly purge failed with HTTP ${response.status}`,
+          response.status,
+        );
       }
       await this.sleep(retryAfterMs(response) ?? backoff(attempt));
     }

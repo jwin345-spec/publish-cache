@@ -68,11 +68,6 @@ end
 return { epoch, removed }
 `;
 
-type ScriptedRedis = Redis & {
-  pcSet(...args: (string | number)[]): Promise<number>;
-  pcPurge(...args: (string | number)[]): Promise<[number, number]>;
-};
-
 const jsonCodec = <V>(): Codec<V> => ({
   encode: (entry) => JSON.stringify(entry),
   decode: (raw) => JSON.parse(raw) as CacheEntry<V>,
@@ -80,7 +75,7 @@ const jsonCodec = <V>(): Codec<V> => ({
 
 /** {@link SharedStore} on Redis. Writes and purges run as Lua scripts, so each is atomic. */
 export class RedisStore<V> implements SharedStore<V> {
-  private readonly redis: ScriptedRedis;
+  private readonly redis: Redis;
   private readonly prefix: string;
   private readonly fenceTtlMs: number;
   private readonly codec: Codec<V>;
@@ -94,12 +89,7 @@ export class RedisStore<V> implements SharedStore<V> {
     this.codec = options.codec ?? jsonCodec<V>();
     this.subscriber = options.subscriber;
     this.ownsSubscriber = options.subscriber === undefined;
-    const redis = options.redis as ScriptedRedis;
-    if (typeof redis.pcSet !== 'function') {
-      redis.defineCommand('pcSet', { lua: SET_SCRIPT });
-      redis.defineCommand('pcPurge', { lua: PURGE_SCRIPT });
-    }
-    this.redis = redis;
+    this.redis = options.redis;
   }
 
   private get channel(): string {
@@ -125,7 +115,9 @@ export class RedisStore<V> implements SharedStore<V> {
       ...entry.tags.map((t) => this.fenceKey(t)),
     ];
     const ttl = Math.max(1, Math.ceil(options.ttlMs));
-    const result = await this.redis.pcSet(
+    // EVAL rather than defineCommand: the key count varies per call.
+    const result = await this.redis.eval(
+      SET_SCRIPT,
       keys.length,
       ...keys,
       this.codec.encode(entry),
@@ -146,7 +138,12 @@ export class RedisStore<V> implements SharedStore<V> {
       ...tags.map((t) => this.tagKey(t)),
       ...tags.map((t) => this.fenceKey(t)),
     ];
-    const [, removed] = await this.redis.pcPurge(keys.length, ...keys, this.fenceTtlMs);
+    const [, removed] = (await this.redis.eval(
+      PURGE_SCRIPT,
+      keys.length,
+      ...keys,
+      this.fenceTtlMs,
+    )) as [number, number];
     await this.redis.publish(this.channel, JSON.stringify(tags));
     return removed;
   }

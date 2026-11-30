@@ -129,7 +129,11 @@ export class PublishCache<V> {
    * Read `key`, calling `loader` on a miss. Concurrent callers for the same key share one
    * loader call. `policy` overrides the default for the entry this call writes.
    */
-  async get(key: string, loader: Loader<V>, policy?: Partial<CachePolicy>): Promise<CacheResult<V>> {
+  async get(
+    key: string,
+    loader: Loader<V>,
+    policy?: Partial<CachePolicy>,
+  ): Promise<CacheResult<V>> {
     const found = await this.lookup(key);
     if (found) {
       const now = this.now();

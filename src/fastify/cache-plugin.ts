@@ -118,54 +118,48 @@ const plugin: FastifyPluginAsync<PublishCachePluginOptions> = async (app, option
     void reply.send(response.body);
   };
 
-  app.decorate(
-    'cachedGet',
-    function cachedGet<T extends RouteGenericInterface>(
-      this: FastifyInstance,
-      path: string,
-      routeOptions: CachedRouteOptions,
-      loader: CachedRouteLoader<T>,
-    ): void {
-      this.get(
-        path,
-        routeOptions.schema === undefined ? {} : { schema: routeOptions.schema },
-        async (request, reply) => {
-          const typed = request as unknown as FastifyRequest<T>;
-          if (options.bypass?.(request)) {
-            const result = await loader(typed);
-            send(reply, toResponse(result), 'BYPASS', result.tags, undefined);
+  app.decorate('cachedGet', function cachedGet<
+    T extends RouteGenericInterface,
+  >(this: FastifyInstance, path: string, routeOptions: CachedRouteOptions, loader: CachedRouteLoader<T>): void {
+    this.get(
+      path,
+      routeOptions.schema === undefined ? {} : { schema: routeOptions.schema },
+      async (request, reply) => {
+        const typed = request as unknown as FastifyRequest<T>;
+        if (options.bypass?.(request)) {
+          const result = await loader(typed);
+          send(reply, toResponse(result), 'BYPASS', result.tags, undefined);
+          return;
+        }
+        try {
+          const result = await cache.get(
+            keyOf(request),
+            async () => {
+              const loaded = await loader(typed);
+              const response = toResponse(loaded);
+              if (response.status >= 500) throw new OriginResponseError(response);
+              return {
+                value: response,
+                tags: loaded.tags,
+                cacheable: cacheable.has(response.status),
+                ...(loaded.policy === undefined ? {} : { policy: loaded.policy }),
+              };
+            },
+            routeOptions.policy,
+          );
+          send(reply, result.value, result.status, result.tags, result.entry);
+          return;
+        } catch (error) {
+          if (error instanceof OriginResponseError) {
+            send(reply, error.response, 'MISS', [], undefined);
             return;
           }
-          try {
-            const result = await cache.get(
-              keyOf(request),
-              async () => {
-                const loaded = await loader(typed);
-                const response = toResponse(loaded);
-                if (response.status >= 500) throw new OriginResponseError(response);
-                return {
-                  value: response,
-                  tags: loaded.tags,
-                  cacheable: cacheable.has(response.status),
-                  ...(loaded.policy === undefined ? {} : { policy: loaded.policy }),
-                };
-              },
-              routeOptions.policy,
-            );
-            send(reply, result.value, result.status, result.tags, result.entry);
-            return;
-          } catch (error) {
-            if (error instanceof OriginResponseError) {
-              send(reply, error.response, 'MISS', [], undefined);
-              return;
-            }
-            reply.header('cache-control', 'private, no-store');
-            throw error;
-          }
-        },
-      );
-    },
-  );
+          reply.header('cache-control', 'private, no-store');
+          throw error;
+        }
+      },
+    );
+  });
   await Promise.resolve();
 };
 
@@ -174,8 +168,7 @@ function toResponse(result: CachedRouteResult): CachedResponse {
   return {
     status: result.status ?? 200,
     body: isString ? (result.body as string) : JSON.stringify(result.body),
-    contentType:
-      result.contentType ?? (isString ? 'text/html; charset=utf-8' : 'application/json'),
+    contentType: result.contentType ?? (isString ? 'text/html; charset=utf-8' : 'application/json'),
     headers: result.headers ?? {},
   };
 }

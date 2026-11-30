@@ -15,7 +15,10 @@ export interface IdempotencyStore {
 }
 
 export class MemoryIdempotencyStore implements IdempotencyStore {
-  private readonly records = new Map<string, { state: 'in-progress' | 'done'; expiresAt: number }>();
+  private readonly records = new Map<
+    string,
+    { state: 'in-progress' | 'done'; expiresAt: number }
+  >();
   private readonly now: () => number;
 
   constructor(options: { now?: () => number } = {}) {
