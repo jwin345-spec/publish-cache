@@ -111,7 +111,8 @@ export class PublishCache<V> {
 
   /**
    * Subscribe to purges made by other instances (if the store supports it) so this
-   * instance's local layer drops the same tags. Call once at startup.
+   * instance's local layer drops the same tags. Call once at startup. This instance's own
+   * purges come back too; purging the local layer a second time is a no-op.
    */
   async listen(): Promise<void> {
     if (this.unsubscribe || !this.store.subscribe) return;
